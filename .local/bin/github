@@ -11,27 +11,65 @@ if ! git rev-parse --is-inside-work-tree >/dev/null; then
 	exit 1
 fi
 
+origin_url=$(git config --get remote.origin.url)
+
+echo "Origin url: ${origin_url}"
+
+# figure out server hostname
+hostname=$(python3 -c 'import urllib.parse; import sys; url=sys.argv[1]; print(urllib.parse.urlsplit(url).hostname or urllib.parse.urlsplit("x://"+url).hostname)' "${origin_url}") # xD
+
+# figure out server type
+case "${hostname}" in
+	"github.com")
+		server="GitHub"
+		;;
+	*)
+		server="Forgejo" # TODO: maybe take a hint from argv[0]
+		;;
+esac
+
+echo "Server hostname: ${hostname}"
+echo "Server type: ${server}"
+
 # figure out url
 
-origin_url=$(git config --get remote.origin.url)
-if grep -q '^git@' <<< "${origin_url}"; then
+if grep -q '^git@' <<< "${origin_url}"; then # Traditional ssh style url
+	org_repo=$(cut -d ':' -f 2 <<< "${origin_url}")
+	org_repo="${org_repo%.git}"
 
-	org_repo=$(cut -d ':' -f 2 <<< "${origin_url}" | sed 's/\.git$//g')
-	url="https://github.com/${org_repo}"
-
-else
-
-	url=$(sed 's/\.git$//g' <<< "${origin_url}")
-
+	url="https://${hostname}/${org_repo}"
+elif grep -q '^ssh://' <<< "${origin_url}"; then # new-wave ssh style url
+	url=$(sed -e 's/^ssh:/https:/1' <<< "${origin_url}" | sed -E 's/:[0-9]+\//\//1' | sed -e 's/git@//g')
+	url="${url%.git}"
+else # simple https
+	url="${origin_url%.git}"
 fi
 
 # figure out if we are not on the main branch
 current_branch=$(git rev-parse --abbrev-ref HEAD)
-default_branch=$(git rev-parse --abbrev-ref refs/remotes/origin/HEAD | cut -d '/' -f 2)
 
-if [[ "${current_branch}" != "${default_branch}" ]]; then
-	url="${url}/tree/${current_branch}"
+
+if default_branch=$(git rev-parse --abbrev-ref refs/remotes/origin/HEAD 2>/dev/null); then
+	# quick path: info available locally (sometimes it's not lol)
+	default_branch=$(cut -d '/' -f 2 <<< "${default_branch}")
+else
+	# slow mode: query server
+	default_branch=$(git ls-remote --symref origin HEAD | grep 'ref: refs/heads/' | awk '{print $2}' | cut -d '/' -f 3)
 fi
 
-echo "Open GitHub for ${url}"
+echo "Current branch: ${current_branch}"
+echo "Default branch: ${default_branch}"
+
+if [[ "${current_branch}" != "${default_branch}" ]]; then
+	case "${server}" in
+		"Forgejo")
+			url="${url}/src/branch/${current_branch}" # forgejo style
+			;;
+		"GitHub")
+			url="${url}/tree/${current_branch}" # github style
+			;;
+	esac
+fi
+
+echo "Open ${server} for ${url}"
 xdg-open "${url}"

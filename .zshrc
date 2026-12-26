@@ -118,3 +118,5 @@ bindkey -s "^[OM" "^M"
 # Shared history is not that fun actually...
 setopt no_share_history
 unsetopt share_history
+
+unalias age
